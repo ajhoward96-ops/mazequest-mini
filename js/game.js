@@ -1,5 +1,15 @@
-/* MazeQuest Mini – game rules (no DOM; also runs in Node for tests).
- * All timing uses a game clock in ms that the UI advances only while playing. */
+/* MazeQuest Mini – game rules engine
+ * ------------------------------------------------------------------
+ * Pure logic: no DOM, no canvas, no timers. The UI (main.js) calls
+ *   createGame → move / clickTile / interact / tick → drainEvents
+ * and this file updates the game state and records "events" (key picked up,
+ * door opened, hurt, won…) for the UI to turn into sounds, messages and effects.
+ * Because it never touches the page, the tests load this file in Node and
+ * play every level with a solver (tests/level.test.mjs).
+ * All timing uses a game clock in ms that the UI advances only while playing,
+ * so pausing also freezes the spike traps.
+ * AI-assisted: generated with Claude from the PRD's "Mechanics" table, then
+ * refined through playtest feedback (slower spikes, multi-plate fields). */
 (function (root) {
   const MQ = (root.MQ = root.MQ || {});
 
@@ -11,6 +21,7 @@
   const DIRS = { up: [0, -1], down: [0, 1], left: [-1, 0], right: [1, 0] };
   const key = (x, y) => x + "," + y;
 
+  /** Build a fresh game state from a level object (see level.js). */
   function createGame(level, opts = {}) {
     const grid = [];
     const items = new Map();
@@ -21,6 +32,7 @@
     level.map.forEach((row, y) => {
       const r = [];
       [...row].forEach((ch, x) => {
+        // Items, crates and the start are stored separately; the tile underneath is floor.
         let base = ch;
         if (ch === "S") { start = { x, y }; base = "."; }
         else if (ch === "K" || ch === "*" || ch === "H") {
@@ -124,14 +136,16 @@
     if (s.status !== "playing") return false;
     const d = DIRS[dirName];
     if (!d) return false;
-    s.player.dir = dirName;
+    s.player.dir = dirName; // face the direction even if the move is blocked
     const nx = s.player.x + d[0];
     const ny = s.player.y + d[1];
     const t = tileAt(s, nx, ny);
 
+    // 1) Collision and interactive blockers. Each returns early without moving.
     if (t === "#") { emit(s, "bump"); return false; }
-    if (t === "L") { toggleLever(s); return false; }
+    if (t === "L") { toggleLever(s); return false; } // walking into a lever pulls it
     if (t === "D") {
+      // A key is used up and the door becomes floor; without a key the door blocks.
       if (s.keys > 0) {
         s.keys--; s.doorsOpened++; s.grid[ny][nx] = "."; emit(s, "door");
       } else { emit(s, "locked"); return false; }
@@ -139,6 +153,7 @@
     if (t === "G" && !s.leverOn) { emit(s, "gate"); return false; }
     if (t === "F" && !s.plateDown) { emit(s, "field"); return false; }
 
+    // 2) Crates: walking into one pushes it one tile, if the tile behind it is free.
     const ci = crateAt(s, nx, ny);
     if (ci !== -1) {
       const bx = nx + d[0], by = ny + d[1];
@@ -148,10 +163,12 @@
       updatePlate(s);
     }
 
+    // 3) The move happens: update position and the move counter (used for scoring).
     const fromX = s.player.x, fromY = s.player.y;
     s.player.x = nx; s.player.y = ny; s.moves++;
     emit(s, "step");
 
+    // 4) Pick up whatever is on the tile.
     const k = key(nx, ny);
     const item = s.items.get(k);
     if (item) {
@@ -161,6 +178,8 @@
       if (item === "H") { s.hearts = Math.min(s.maxHearts, s.hearts + 1); emit(s, "heart"); }
     }
 
+    // 5) Spikes: remember where we stepped on (for the objectives counter), take damage
+    //    if they're up, and remember the last safe tile so a hit sends you back there.
     const nt = tileAt(s, nx, ny);
     const fromSpike = tileAt(s, fromX, fromY) === "^";
     if (nt === "^") {
@@ -172,6 +191,7 @@
       }
       s.lastSafe = { x: nx, y: ny };
     }
+    // 6) Reaching the exit portal ends the level.
     if (nt === "E") win(s);
     return true;
   }
@@ -201,6 +221,7 @@
     if (tileAt(s, x, y) === "^" && spikeUp(s, x) && s.clock >= s.invulnUntil) hurt(s);
   }
 
+  // Lose a heart, become briefly invincible, and respawn on the last safe tile (or lose).
   function hurt(s) {
     s.hearts--;
     s.invulnUntil = s.clock + INVULN_MS;
@@ -209,6 +230,7 @@
     s.player.x = s.lastSafe.x; s.player.y = s.lastSafe.y;
   }
 
+  // Score: stars depend on the share of gems collected (all = 3, at least half = 2, else 1).
   function win(s) {
     s.status = "won";
     const ratio = s.totalGems ? s.gems / s.totalGems : 1;

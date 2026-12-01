@@ -1,4 +1,11 @@
-/* MazeQuest Mini – rendering, input and UI */
+/* MazeQuest Mini – controller, renderer and UI
+ * ------------------------------------------------------------------
+ * Flow:  input (keys / clicks / D-pad) → MQ.move() in game.js → afterAction()
+ *        reads the events → toasts, sounds, particles, HUD → draw() every frame.
+ * This file never changes the rules itself; it only asks game.js to act and then
+ * shows the result. It also manages screens, level progression and saved progress.
+ * AI-assisted: generated with Claude from the PRD's "UI & UX" section and the
+ * wireframes in docs/mockups, then tuned after browser testing. */
 (function () {
   const MQ = window.MQ;
   const LEVELS = MQ.LEVELS;
@@ -51,6 +58,7 @@
     return Math.min(p.unlocked, LEVELS.length) - 1;
   }
 
+  // Level manager: build a new game state for level idx and switch to the game screen.
   function startGame(idx = levelIndex) {
     levelIndex = Math.max(0, Math.min(LEVELS.length - 1, idx));
     const level = LEVELS[levelIndex];
@@ -66,6 +74,7 @@
     toast(level.intro, false, 3200);
   }
 
+  // Objectives checklist is generated from what each level contains (spikes, keys, plates…).
   function buildObjectives() {
     const g = game, list = [];
     if (g.spikeRuns) list.push(["spikes", g.spikeRuns > 1 ? "Cross the spike runs" : "Cross the spike run"]);
@@ -119,9 +128,10 @@
     if (e.code === "KeyE" || e.code === "Space") { e.preventDefault(); MQ.interact(game); afterAction(); }
   });
 
+  // Ask the rules engine to move, then show what happened.
   function tryMove(dir) {
     const now = performance.now();
-    if (now - lastMoveAt < 95) return; // gentle key-repeat limit
+    if (now - lastMoveAt < 95) return; // gentle key-repeat limit so held keys don't race
     lastMoveAt = now;
     MQ.move(game, dir);
     afterAction();
@@ -170,6 +180,7 @@
     hurt: ["Ouch! −1 ❤️  Back to safety.", true], heart: ["+1 ❤️"], gem: null,
   };
 
+  // Turn rule events from game.js into player feedback (message, sound, particles, HUD flash).
   function afterAction() {
     for (const ev of MQ.drainEvents(game)) {
       const m = MESSAGES[ev.type];
@@ -227,6 +238,7 @@
     toastTimer = setTimeout(() => t.classList.remove("show"), ms);
   }
 
+  // Win screen: show stars/time/moves, save the best run and unlock the next level.
   function showWin() {
     running = false;
     const stars = game.stars;
@@ -480,8 +492,9 @@
     }
   }
 
+  // Paint one frame: tiles → items → crates → explorer → particles → lighting.
   function draw(t, dt) {
-    // tween player position
+    // tween player position (slides between tiles instead of jumping)
     const k = Math.min(1, dt / 70);
     render.x += (game.player.x - render.x) * k;
     render.y += (game.player.y - render.y) * k;
@@ -535,6 +548,7 @@
     }
   }
 
+  // Main game loop (~60 fps): advance the game clock only while playing, then draw.
   function loop(t) {
     const dt = Math.min(50, t - (lastFrame || t));
     lastFrame = t;
