@@ -38,6 +38,9 @@
     const p = loadPref("mq-progress", null) || { unlocked: 1, best: {} };
     const old = loadPref("mq-best", null); // v1.0 save → level 1 best
     if (old && !p.best[1]) p.best[1] = old;
+    // a finished level always unlocks the one after it
+    const maxDone = Math.max(0, ...Object.keys(p.best).map(Number));
+    p.unlocked = Math.min(LEVELS.length, Math.max(p.unlocked, maxDone + 1));
     return p;
   }
   function saveProgress(p) { savePref("mq-progress", p); }
