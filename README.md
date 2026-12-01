@@ -5,8 +5,9 @@ A mini top-down puzzle adventure that runs in your browser. Guide the explorer t
 ![Gameplay](docs/screenshots/4-midgame.png)
 
 ## ▶️ Play
-- **Online:** enable GitHub Pages (Settings → Pages → Deploy from branch → `main` / root) and open the link it gives you.
-- **Locally:** download the repo and open `index.html` in any browser. There's nothing to install.
+### 👉 **[Play MazeQuest Mini](https://ajhoward96-ops.github.io/mazequest-mini/)** 👈
+
+Or play it on your own computer: download the repo (**Code → Download ZIP**), unzip it, and double-click `index.html`. There's nothing to install.
 
 ## 🎮 Controls
 | Action | Keys / input |
