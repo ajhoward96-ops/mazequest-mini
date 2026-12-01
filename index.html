@@ -1,0 +1,141 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>MazeQuest Mini</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link href="https://fonts.googleapis.com/css2?family=Press+Start+2P&family=Nunito:wght@400;700;800&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="css/style.css" />
+</head>
+<body>
+  <div id="app">
+
+    <!-- ===================== START MENU ===================== -->
+    <section id="screen-menu" class="screen active">
+      <div class="menu-card">
+        <div class="logo-glyph" aria-hidden="true">🗝️</div>
+        <h1>MazeQuest <span>Mini</span></h1>
+        <p class="tagline">Escape the Sunken Vault. Dodge the spikes, find the key, and solve your way to the portal.</p>
+        <div class="menu-buttons">
+          <button class="btn primary" data-action="play">▶ Play</button>
+          <button class="btn" data-action="howto">? How to Play</button>
+          <button class="btn ghost" data-action="sound" id="btn-sound-menu">🔊 Sound: On</button>
+        </div>
+        <p class="best" id="best-run"></p>
+      </div>
+    </section>
+
+    <!-- ===================== HOW TO PLAY ===================== -->
+    <section id="screen-howto" class="screen">
+      <div class="menu-card wide">
+        <h2>How to Play</h2>
+        <div class="howto-grid">
+          <div><b>Move</b><span>Arrow keys / WASD, the on-screen D-pad, or click a tile next to you.</span></div>
+          <div><b>Interact</b><span>E or Space pulls a lever you're facing. Walking into a door or lever works too.</span></div>
+          <div><span class="ico spikes"></span><b>Spike traps</b><span>They rise and fall in a wave. Getting hit costs a ❤️ and sends you back.</span></div>
+          <div><span class="ico key"></span><b>Key &amp; door</b><span>Pick up the gold key to open the locked door.</span></div>
+          <div><span class="ico lever"></span><b>Lever &amp; gate</b><span>Pull the lever to raise the iron gate.</span></div>
+          <div><span class="ico crate"></span><b>Crate &amp; plate</b><span>Push the crate onto the pressure plate to switch off the force field.</span></div>
+          <div><span class="ico gem"></span><b>Gems</b><span>Collect all 7 for a 3-star rating.</span></div>
+          <div><span class="ico exit"></span><b>Exit portal</b><span>Reach the portal to escape!</span></div>
+        </div>
+        <p class="tip">Tip: you can't pull crates – only push. Stuck? Press <b>R</b> to restart.</p>
+        <button class="btn primary" data-action="play">▶ Start Level 1</button>
+        <button class="btn ghost" data-action="menu">← Back</button>
+      </div>
+    </section>
+
+    <!-- ===================== GAME ===================== -->
+    <section id="screen-game" class="screen">
+      <header class="hud">
+        <div class="hud-left">
+          <span class="level-name">Level 1 · <b id="hud-level">The Sunken Vault</b></span>
+        </div>
+        <div class="hud-stats">
+          <span class="stat" title="Hearts"><span id="hud-hearts">❤️❤️❤️</span></span>
+          <span class="stat" title="Gems">💎 <b id="hud-gems">0/7</b></span>
+          <span class="stat" title="Keys">🗝️ <b id="hud-keys">0</b></span>
+          <span class="stat" title="Time">⏱ <b id="hud-time">0:00</b></span>
+          <span class="stat" title="Moves">👣 <b id="hud-moves">0</b></span>
+        </div>
+        <div class="hud-buttons">
+          <button class="icon-btn" data-action="pause" title="Pause (Esc)">⏸</button>
+          <button class="icon-btn" data-action="restart" title="Restart (R)">↻</button>
+          <button class="icon-btn" data-action="sound" id="btn-sound" title="Sound">🔊</button>
+        </div>
+      </header>
+
+      <div class="stage">
+        <div class="board-wrap">
+          <canvas id="board" width="840" height="560" aria-label="Maze game board"></canvas>
+          <div id="toast" class="toast"></div>
+        </div>
+
+        <aside class="side">
+          <div class="panel objectives">
+            <h3>Objectives</h3>
+            <ul id="objectives">
+              <li data-obj="spikes">Cross the spike run</li>
+              <li data-obj="key">Find the gold key</li>
+              <li data-obj="door">Unlock the door</li>
+              <li data-obj="lever">Pull the lever</li>
+              <li data-obj="plate">Push the crate onto the plate</li>
+              <li data-obj="exit">Reach the exit portal</li>
+            </ul>
+          </div>
+          <div class="panel dpad-panel">
+            <div class="dpad">
+              <button data-dir="up" aria-label="Up">▲</button>
+              <button data-dir="left" aria-label="Left">◀</button>
+              <button data-action="interact" class="act" aria-label="Interact">E</button>
+              <button data-dir="right" aria-label="Right">▶</button>
+              <button data-dir="down" aria-label="Down">▼</button>
+            </div>
+          </div>
+        </aside>
+      </div>
+
+      <!-- Pause overlay -->
+      <div id="overlay-pause" class="overlay">
+        <div class="menu-card small">
+          <h2>Paused</h2>
+          <button class="btn primary" data-action="resume">▶ Resume</button>
+          <button class="btn" data-action="restart">↻ Restart Level</button>
+          <button class="btn ghost" data-action="menu">⌂ Main Menu</button>
+        </div>
+      </div>
+
+      <!-- Win overlay -->
+      <div id="overlay-win" class="overlay">
+        <div class="menu-card small">
+          <h2>Vault Escaped! 🎉</h2>
+          <div class="stars" id="win-stars">★★★</div>
+          <div class="results">
+            <div><span>Gems</span><b id="win-gems">7/7</b></div>
+            <div><span>Time</span><b id="win-time">0:00</b></div>
+            <div><span>Moves</span><b id="win-moves">0</b></div>
+            <div><span>Hearts left</span><b id="win-hearts">3</b></div>
+          </div>
+          <button class="btn primary" data-action="restart">↻ Play Again</button>
+          <button class="btn ghost" data-action="menu">⌂ Main Menu</button>
+        </div>
+      </div>
+
+      <!-- Lose overlay -->
+      <div id="overlay-lose" class="overlay">
+        <div class="menu-card small">
+          <h2>Out of Hearts 💀</h2>
+          <p>The spikes got you this time. Watch the wave and try again!</p>
+          <button class="btn primary" data-action="restart">↻ Try Again</button>
+          <button class="btn ghost" data-action="menu">⌂ Main Menu</button>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <script src="js/level.js"></script>
+  <script src="js/game.js"></script>
+  <script src="js/main.js"></script>
+</body>
+</html>

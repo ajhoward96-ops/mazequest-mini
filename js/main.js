@@ -1,0 +1,486 @@
+/* MazeQuest Mini – rendering, input and UI */
+(function () {
+  const MQ = window.MQ;
+  const LEVEL = MQ.LEVELS[0];
+  const HINTS = LEVEL.hints;
+  const TILE = 40;
+
+  const $ = (sel) => document.querySelector(sel);
+  const canvas = $("#board");
+  const ctx = canvas.getContext("2d");
+
+  let game = null;
+  let running = false;      // game clock advancing?
+  let lastFrame = 0;
+  let lastMoveAt = 0;
+  let soundOn = loadPref("mq-sound", true);
+  let screen = "menu";
+  const render = { x: 0, y: 0, hurtFlash: 0, bob: 0 };
+  const particles = [];
+
+  // ------------------------------------------------------------------ screens
+  function show(name) {
+    screen = name;
+    document.querySelectorAll(".screen").forEach((el) => el.classList.remove("active"));
+    $("#screen-" + name).classList.add("active");
+    document.querySelectorAll(".overlay").forEach((el) => el.classList.remove("active"));
+    if (name === "menu") updateBest();
+  }
+  function overlay(name) {
+    document.querySelectorAll(".overlay").forEach((el) => el.classList.remove("active"));
+    if (name) $("#overlay-" + name).classList.add("active");
+  }
+
+  function startGame() {
+    game = MQ.createGame(LEVEL);
+    render.x = game.player.x; render.y = game.player.y;
+    particles.length = 0;
+    document.querySelectorAll("#objectives li").forEach((li) => li.classList.remove("done"));
+    show("game");
+    running = true;
+    updateHud();
+    toast(HINTS.start);
+  }
+
+  function pause(on) {
+    if (!game || game.status !== "playing") return;
+    running = !on;
+    overlay(on ? "pause" : null);
+  }
+
+  // ------------------------------------------------------------------ input
+  const KEYMAP = {
+    ArrowUp: "up", KeyW: "up", ArrowDown: "down", KeyS: "down",
+    ArrowLeft: "left", KeyA: "left", ArrowRight: "right", KeyD: "right",
+  };
+
+  document.addEventListener("keydown", (e) => {
+    if (screen !== "game") {
+      if (e.code === "Enter" && screen === "menu") startGame();
+      return;
+    }
+    if (e.code === "Escape" || e.code === "KeyP") { pause(running); e.preventDefault(); return; }
+    if (e.code === "KeyR") { startGame(); return; }
+    if (!running) return;
+    const dir = KEYMAP[e.code];
+    if (dir) { e.preventDefault(); tryMove(dir); pressPad(dir); }
+    if (e.code === "KeyE" || e.code === "Space") { e.preventDefault(); MQ.interact(game); afterAction(); }
+  });
+
+  function tryMove(dir) {
+    const now = performance.now();
+    if (now - lastMoveAt < 95) return; // gentle key-repeat limit
+    lastMoveAt = now;
+    MQ.move(game, dir);
+    afterAction();
+  }
+
+  function pressPad(dir) {
+    const b = document.querySelector(`.dpad [data-dir="${dir}"]`);
+    if (!b) return;
+    b.classList.add("pressed");
+    setTimeout(() => b.classList.remove("pressed"), 120);
+  }
+
+  canvas.addEventListener("click", (e) => {
+    if (!running) return;
+    const r = canvas.getBoundingClientRect();
+    const x = Math.floor(((e.clientX - r.left) / r.width) * game.w);
+    const y = Math.floor(((e.clientY - r.top) / r.height) * game.h);
+    if (!MQ.clickTile(game, x, y)) toast("Click a tile right next to your explorer.", false, 1400);
+    afterAction();
+  });
+
+  document.addEventListener("click", (e) => {
+    const btn = e.target.closest("[data-action],[data-dir]");
+    if (!btn) return;
+    if (btn.dataset.dir) { if (running) tryMove(btn.dataset.dir); return; }
+    const a = btn.dataset.action;
+    if (a === "play" || a === "restart") startGame();
+    else if (a === "howto") show("howto");
+    else if (a === "menu") { running = false; show("menu"); }
+    else if (a === "pause") pause(true);
+    else if (a === "resume") pause(false);
+    else if (a === "interact" && running) { MQ.interact(game); afterAction(); }
+    else if (a === "sound") { soundOn = !soundOn; savePref("mq-sound", soundOn); updateSoundButtons(); beep("gem"); }
+  });
+
+  // ------------------------------------------------------------------ events → feedback
+  const MESSAGES = {
+    key: [HINTS.key], door: [HINTS.door], locked: [HINTS.locked, true],
+    lever: [HINTS.lever], leverOff: [HINTS.leverOff, true], gate: [HINTS.gate, true],
+    field: [HINTS.field, true], plateOn: [HINTS.plateOn], plateOff: [HINTS.plateOff, true],
+    crateStuck: [HINTS.crateStuck, true], spikes: [HINTS.spikes],
+    hurt: ["Ouch! −1 ❤️  Back to safety.", true], heart: ["+1 ❤️"], gem: null,
+  };
+
+  function afterAction() {
+    for (const ev of MQ.drainEvents(game)) {
+      const m = MESSAGES[ev.type];
+      if (m) toast(m[0], m[1]);
+      beep(ev.type);
+      if (ev.type === "gem") { burst(game.player.x, game.player.y, "#7df9ff"); flashStat("#hud-gems"); toast(`💎 Gem ${game.gems}/${game.totalGems}`); }
+      if (ev.type === "key") { burst(game.player.x, game.player.y, "#ffc94d"); flashStat("#hud-keys"); }
+      if (ev.type === "heart") { burst(game.player.x, game.player.y, "#ff5d73"); flashStat("#hud-hearts"); }
+      if (ev.type === "hurt") { render.hurtFlash = 1; render.x = game.player.x; render.y = game.player.y; flashStat("#hud-hearts"); }
+      if (ev.type === "won") setTimeout(showWin, 450);
+      if (ev.type === "lost") setTimeout(() => { running = false; overlay("lose"); }, 400);
+    }
+    updateHud();
+  }
+
+  // ------------------------------------------------------------------ HUD
+  function fmtTime(ms) {
+    const s = Math.floor(ms / 1000);
+    return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+  }
+  function updateHud() {
+    if (!game) return;
+    $("#hud-hearts").textContent = "❤️".repeat(Math.max(0, game.hearts)) + "🖤".repeat(game.maxHearts - Math.max(0, game.hearts));
+    $("#hud-gems").textContent = `${game.gems}/${game.totalGems}`;
+    $("#hud-keys").textContent = game.keys;
+    $("#hud-moves").textContent = game.moves;
+    $("#hud-time").textContent = fmtTime(game.clock);
+    const doorOpen = !game.grid.some((r) => r.includes("D"));
+    const done = {
+      spikes: game.lastSafe.x >= 12 && game.lastSafe.y >= 7 || doorOpen,
+      key: game.keys > 0 || doorOpen,
+      door: doorOpen,
+      lever: game.leverOn,
+      plate: game.plateDown,
+      exit: game.status === "won",
+    };
+    for (const [k, v] of Object.entries(done)) {
+      $(`#objectives [data-obj="${k}"]`).classList.toggle("done", !!v);
+    }
+  }
+  function flashStat(sel) {
+    const el = $(sel).closest(".stat");
+    el.classList.remove("flash"); void el.offsetWidth; el.classList.add("flash");
+  }
+
+  let toastTimer = 0;
+  function toast(msg, bad = false, ms = 2200) {
+    const t = $("#toast");
+    t.textContent = msg;
+    t.classList.toggle("bad", !!bad);
+    t.classList.add("show");
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => t.classList.remove("show"), ms);
+  }
+
+  function showWin() {
+    running = false;
+    const stars = game.stars;
+    $("#win-stars").innerHTML = "★".repeat(stars) + `<span class="off">${"★".repeat(3 - stars)}</span>`;
+    $("#win-gems").textContent = `${game.gems}/${game.totalGems}`;
+    $("#win-time").textContent = fmtTime(game.clock);
+    $("#win-moves").textContent = game.moves;
+    $("#win-hearts").textContent = game.hearts;
+    const best = loadPref("mq-best", null);
+    const run = { stars, time: game.clock, moves: game.moves };
+    if (!best || stars > best.stars || (stars === best.stars && game.clock < best.time)) savePref("mq-best", run);
+    overlay("win");
+  }
+  function updateBest() {
+    const b = loadPref("mq-best", null);
+    $("#best-run").textContent = b ? `Best run: ${"★".repeat(b.stars)} · ${fmtTime(b.time)} · ${b.moves} moves` : "";
+  }
+  function updateSoundButtons() {
+    $("#btn-sound").textContent = soundOn ? "🔊" : "🔇";
+    $("#btn-sound-menu").textContent = soundOn ? "🔊 Sound: On" : "🔇 Sound: Off";
+  }
+
+  // ------------------------------------------------------------------ sound (tiny synth, no files)
+  let audio = null;
+  const SOUNDS = {
+    step: [[220, 0.03, "square", 0.03]],
+    bump: [[90, 0.06, "square", 0.05]],
+    gem: [[880, 0.07, "triangle"], [1320, 0.1, "triangle"]],
+    key: [[660, 0.08, "triangle"], [990, 0.08, "triangle"], [1320, 0.14, "triangle"]],
+    heart: [[523, 0.08, "sine"], [784, 0.14, "sine"]],
+    door: [[160, 0.12, "sawtooth", 0.06], [240, 0.16, "sawtooth", 0.06]],
+    locked: [[120, 0.08, "square", 0.05], [100, 0.1, "square", 0.05]],
+    lever: [[300, 0.05, "square"], [450, 0.12, "square"]],
+    leverOff: [[450, 0.05, "square"], [300, 0.12, "square"]],
+    push: [[110, 0.07, "sawtooth", 0.05]],
+    plateOn: [[392, 0.08, "triangle"], [587, 0.08, "triangle"], [784, 0.16, "triangle"]],
+    plateOff: [[587, 0.08, "triangle"], [392, 0.14, "triangle"]],
+    hurt: [[200, 0.08, "sawtooth"], [120, 0.18, "sawtooth"]],
+    won: [[523, 0.1, "triangle"], [659, 0.1, "triangle"], [784, 0.1, "triangle"], [1047, 0.3, "triangle"]],
+    lost: [[300, 0.15, "sawtooth"], [200, 0.15, "sawtooth"], [120, 0.35, "sawtooth"]],
+  };
+  function beep(type) {
+    if (!soundOn || !SOUNDS[type]) return;
+    try {
+      audio = audio || new (window.AudioContext || window.webkitAudioContext)();
+      let t = audio.currentTime;
+      for (const [freq, dur, wave = "square", vol = 0.08] of SOUNDS[type]) {
+        const o = audio.createOscillator(), g = audio.createGain();
+        o.type = wave; o.frequency.value = freq;
+        g.gain.setValueAtTime(vol, t);
+        g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+        o.connect(g).connect(audio.destination);
+        o.start(t); o.stop(t + dur);
+        t += dur * 0.9;
+      }
+    } catch (_) { /* audio not available */ }
+  }
+
+  // ------------------------------------------------------------------ particles
+  function burst(tx, ty, color) {
+    for (let i = 0; i < 14; i++) {
+      const a = Math.random() * Math.PI * 2, v = 40 + Math.random() * 80;
+      particles.push({ x: (tx + 0.5) * TILE, y: (ty + 0.5) * TILE, vx: Math.cos(a) * v, vy: Math.sin(a) * v, life: 0.6, color });
+    }
+  }
+
+  // ------------------------------------------------------------------ drawing
+  const C = {
+    floorA: "#2a2340", floorB: "#272038", wall: "#4a3f72", wallTop: "#5d5190", wallDark: "#2f2850",
+    gold: "#ffc94d", goldDark: "#b9701c", teal: "#42e2c6",
+  };
+
+  function rr(x, y, w, h, r) {
+    ctx.beginPath();
+    ctx.roundRect ? ctx.roundRect(x, y, w, h, r) : ctx.rect(x, y, w, h);
+  }
+
+  function drawFloor(x, y) {
+    ctx.fillStyle = (x + y) % 2 ? C.floorA : C.floorB;
+    ctx.fillRect(x * TILE, y * TILE, TILE, TILE);
+    ctx.fillStyle = "rgba(255,255,255,0.025)";
+    ctx.fillRect(x * TILE + 3, y * TILE + 3, TILE - 6, 2);
+  }
+
+  function drawWall(x, y) {
+    const px = x * TILE, py = y * TILE;
+    ctx.fillStyle = C.wallDark; ctx.fillRect(px, py, TILE, TILE);
+    ctx.fillStyle = C.wall; ctx.fillRect(px, py, TILE, TILE - 6);
+    ctx.fillStyle = C.wallTop; ctx.fillRect(px, py, TILE, 5);
+    ctx.strokeStyle = "rgba(0,0,0,0.25)"; ctx.lineWidth = 1;
+    const off = y % 2 ? TILE / 2 : 0;
+    ctx.beginPath();
+    ctx.moveTo(px, py + 17); ctx.lineTo(px + TILE, py + 17);
+    ctx.moveTo(px + ((off + 10) % TILE), py + 5); ctx.lineTo(px + ((off + 10) % TILE), py + 17);
+    ctx.moveTo(px + ((off + 30) % TILE), py + 17); ctx.lineTo(px + ((off + 30) % TILE), py + 34);
+    ctx.stroke();
+  }
+
+  function drawExit(x, y, t) {
+    const cx = (x + 0.5) * TILE, cy = (y + 0.5) * TILE;
+    const pulse = 1 + Math.sin(t / 300) * 0.08;
+    const g = ctx.createRadialGradient(cx, cy, 2, cx, cy, 18 * pulse);
+    g.addColorStop(0, "#ffffff"); g.addColorStop(0.35, C.teal); g.addColorStop(1, "rgba(27,109,132,0)");
+    ctx.fillStyle = g; ctx.beginPath(); ctx.arc(cx, cy, 19 * pulse, 0, Math.PI * 2); ctx.fill();
+    ctx.strokeStyle = "rgba(66,226,198,0.8)"; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.arc(cx, cy, 13, t / 400, t / 400 + Math.PI * 1.3); ctx.stroke();
+  }
+
+  function drawDoor(x, y) {
+    const px = x * TILE, py = y * TILE;
+    ctx.fillStyle = "#6b4423"; rr(px + 3, py + 2, TILE - 6, TILE - 4, 5); ctx.fill();
+    ctx.strokeStyle = "#3e2410"; ctx.lineWidth = 2;
+    for (let i = 1; i < 4; i++) { ctx.beginPath(); ctx.moveTo(px + 3 + i * 8.5, py + 4); ctx.lineTo(px + 3 + i * 8.5, py + TILE - 4); ctx.stroke(); }
+    ctx.fillStyle = C.gold; rr(px + 14, py + 14, 12, 12, 3); ctx.fill();
+    ctx.fillStyle = "#3a2105"; ctx.beginPath(); ctx.arc(px + 20, py + 19, 2.2, 0, Math.PI * 2); ctx.fill();
+    ctx.fillRect(px + 19, py + 19, 2, 5);
+  }
+
+  function drawGate(x, y, open) {
+    const px = x * TILE, py = y * TILE;
+    if (open) {
+      ctx.fillStyle = "#6f6a86"; ctx.fillRect(px + 2, py, TILE - 4, 5);
+      return;
+    }
+    ctx.fillStyle = "#8a85a3";
+    for (let i = 0; i < 5; i++) ctx.fillRect(px + 4 + i * 8, py + 2, 3, TILE - 4);
+    ctx.fillRect(px + 2, py + 10, TILE - 4, 3);
+    ctx.fillRect(px + 2, py + 27, TILE - 4, 3);
+  }
+
+  function drawLever(x, y, on) {
+    const px = x * TILE, py = y * TILE;
+    ctx.fillStyle = "#3a3355"; rr(px + 8, py + 24, 24, 10, 3); ctx.fill();
+    ctx.save(); ctx.translate(px + 20, py + 28); ctx.rotate(on ? 0.7 : -0.7);
+    ctx.fillStyle = "#d9d3ea"; ctx.fillRect(-2, -20, 4, 20);
+    ctx.fillStyle = on ? "#42e2c6" : "#ff5d73"; ctx.beginPath(); ctx.arc(0, -20, 5, 0, Math.PI * 2); ctx.fill();
+    ctx.restore();
+  }
+
+  function drawSpikes(x, y, up, warn) {
+    const px = x * TILE, py = y * TILE;
+    ctx.fillStyle = "#1d1830"; ctx.fillRect(px + 2, py + 2, TILE - 4, TILE - 4);
+    for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++) {
+      const sx = px + 8 + i * 12, sy = py + 9 + j * 11;
+      if (up) {
+        ctx.fillStyle = "#d8d2ea";
+        ctx.beginPath(); ctx.moveTo(sx - 4, sy + 5); ctx.lineTo(sx, sy - 6); ctx.lineTo(sx + 4, sy + 5); ctx.fill();
+      } else {
+        ctx.fillStyle = warn ? "#ff5d73" : "#0d0a16";
+        ctx.beginPath(); ctx.arc(sx, sy, 2.2, 0, Math.PI * 2); ctx.fill();
+      }
+    }
+  }
+
+  function drawPlate(x, y, down) {
+    const px = x * TILE, py = y * TILE;
+    ctx.fillStyle = down ? "#2f8f7d" : "#5d5a74"; rr(px + 6, py + 6, TILE - 12, TILE - 12, 4); ctx.fill();
+    ctx.strokeStyle = down ? C.teal : "#8a85a3"; ctx.lineWidth = 2; ctx.stroke();
+  }
+
+  function drawField(x, y, t, down) {
+    const px = x * TILE, py = y * TILE;
+    if (down) { ctx.fillStyle = "rgba(66,180,255,0.12)"; ctx.fillRect(px, py, TILE, TILE); return; }
+    ctx.fillStyle = "rgba(66,180,255,0.35)"; ctx.fillRect(px + 4, py, TILE - 8, TILE);
+    ctx.strokeStyle = "rgba(170,225,255,0.9)"; ctx.lineWidth = 2;
+    ctx.beginPath();
+    for (let i = 0; i <= TILE; i += 4) {
+      const wx = px + TILE / 2 + Math.sin((i + t / 40) / 5) * 8;
+      i ? ctx.lineTo(wx, py + i) : ctx.moveTo(wx, py + i);
+    }
+    ctx.stroke();
+  }
+
+  function drawCrate(cx, cy, onPlate) {
+    const px = cx * TILE, py = cy * TILE;
+    ctx.fillStyle = "rgba(0,0,0,0.3)"; ctx.fillRect(px + 5, py + 33, TILE - 10, 4);
+    ctx.fillStyle = onPlate ? "#c48a4a" : "#b07a3f"; rr(px + 4, py + 3, TILE - 8, TILE - 8, 4); ctx.fill();
+    ctx.strokeStyle = "#5c3a17"; ctx.lineWidth = 3; ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(px + 7, py + 6); ctx.lineTo(px + TILE - 7, py + TILE - 8);
+    ctx.moveTo(px + TILE - 7, py + 6); ctx.lineTo(px + 7, py + TILE - 8); ctx.lineWidth = 2; ctx.stroke();
+  }
+
+  function drawItem(x, y, ch, t) {
+    const cx = (x + 0.5) * TILE, cy = (y + 0.5) * TILE + Math.sin(t / 250 + x) * 2;
+    if (ch === "*") {
+      ctx.fillStyle = "rgba(125,249,255,0.18)"; ctx.beginPath(); ctx.arc(cx, cy, 13, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = "#3aa8ff";
+      ctx.beginPath(); ctx.moveTo(cx, cy - 10); ctx.lineTo(cx + 9, cy - 2); ctx.lineTo(cx, cy + 10); ctx.lineTo(cx - 9, cy - 2); ctx.closePath(); ctx.fill();
+      ctx.fillStyle = "#7df9ff";
+      ctx.beginPath(); ctx.moveTo(cx, cy - 10); ctx.lineTo(cx + 9, cy - 2); ctx.lineTo(cx, cy - 1); ctx.lineTo(cx - 9, cy - 2); ctx.closePath(); ctx.fill();
+    } else if (ch === "K") {
+      ctx.fillStyle = "rgba(255,201,77,0.2)"; ctx.beginPath(); ctx.arc(cx, cy, 14, 0, Math.PI * 2); ctx.fill();
+      ctx.strokeStyle = C.gold; ctx.lineWidth = 3.5;
+      ctx.beginPath(); ctx.arc(cx - 6, cy, 5, 0, Math.PI * 2); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(cx - 1, cy); ctx.lineTo(cx + 11, cy); ctx.moveTo(cx + 7, cy); ctx.lineTo(cx + 7, cy + 5); ctx.moveTo(cx + 11, cy); ctx.lineTo(cx + 11, cy + 4); ctx.stroke();
+    } else if (ch === "H") {
+      ctx.fillStyle = "#ff5d73";
+      ctx.beginPath();
+      ctx.moveTo(cx, cy + 9);
+      ctx.bezierCurveTo(cx - 14, cy - 1, cx - 7, cy - 12, cx, cy - 4);
+      ctx.bezierCurveTo(cx + 7, cy - 12, cx + 14, cy - 1, cx, cy + 9);
+      ctx.fill();
+    }
+  }
+
+  function drawPlayer(t) {
+    const p = game.player;
+    const cx = (render.x + 0.5) * TILE, cy = (render.y + 0.5) * TILE;
+    const blink = game.clock < game.invulnUntil && Math.floor(t / 90) % 2 === 0;
+    if (blink) return;
+    const bob = Math.sin(t / 180) * 1.2;
+    // shadow
+    ctx.fillStyle = "rgba(0,0,0,0.35)"; ctx.beginPath(); ctx.ellipse(cx, cy + 14, 11, 4, 0, 0, Math.PI * 2); ctx.fill();
+    // body
+    ctx.fillStyle = "#2f7dd1"; rr(cx - 9, cy - 3 + bob, 18, 16, 6); ctx.fill();
+    // backpack / scarf toward facing
+    ctx.fillStyle = "#ff8a3d";
+    if (p.dir === "up") ctx.fillRect(cx - 7, cy + 1 + bob, 14, 8);
+    else ctx.fillRect(cx - 9, cy - 3 + bob, 18, 4);
+    // head
+    ctx.fillStyle = "#ffd7b0"; ctx.beginPath(); ctx.arc(cx, cy - 8 + bob, 8, 0, Math.PI * 2); ctx.fill();
+    // hat
+    ctx.fillStyle = "#8a5a2b"; rr(cx - 11, cy - 14 + bob, 22, 4, 2); ctx.fill();
+    rr(cx - 7, cy - 20 + bob, 14, 8, 3); ctx.fill();
+    ctx.fillStyle = C.gold; ctx.fillRect(cx - 7, cy - 15 + bob, 14, 2);
+    // eyes
+    if (p.dir !== "up") {
+      const ex = p.dir === "left" ? -3 : p.dir === "right" ? 3 : 0;
+      ctx.fillStyle = "#1b1530";
+      ctx.fillRect(cx - 4 + ex, cy - 8 + bob, 2.5, 3);
+      ctx.fillRect(cx + 2 + ex, cy - 8 + bob, 2.5, 3);
+    }
+  }
+
+  function draw(t, dt) {
+    // tween player position
+    const k = Math.min(1, dt / 70);
+    render.x += (game.player.x - render.x) * k;
+    render.y += (game.player.y - render.y) * k;
+    if (Math.abs(game.player.x - render.x) > 1.5 || Math.abs(game.player.y - render.y) > 1.5) {
+      render.x = game.player.x; render.y = game.player.y;
+    }
+
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    for (let y = 0; y < game.h; y++) {
+      for (let x = 0; x < game.w; x++) {
+        const ch = game.grid[y][x];
+        if (ch === "#") { drawWall(x, y); continue; }
+        drawFloor(x, y);
+        if (ch === "E") drawExit(x, y, t);
+        else if (ch === "D") drawDoor(x, y);
+        else if (ch === "G") drawGate(x, y, game.leverOn);
+        else if (ch === "L") drawLever(x, y, game.leverOn);
+        else if (ch === "^") {
+          const up = MQ.spikeUp(game, x);
+          const warn = !up && MQ.spikeUp(game, x, game.clock + 250);
+          drawSpikes(x, y, up, warn);
+        }
+        else if (ch === "P") drawPlate(x, y, game.plateDown);
+        else if (ch === "F") drawField(x, y, t, game.plateDown);
+      }
+    }
+    for (const [k2, ch] of game.items) { const [x, y] = k2.split(",").map(Number); drawItem(x, y, ch, t); }
+    for (const c of game.crates) drawCrate(c.x, c.y, MQ.tileAt(game, c.x, c.y) === "P");
+    drawPlayer(t);
+
+    // particles
+    for (let i = particles.length - 1; i >= 0; i--) {
+      const p = particles[i];
+      p.life -= dt / 1000; if (p.life <= 0) { particles.splice(i, 1); continue; }
+      p.x += p.vx * dt / 1000; p.y += p.vy * dt / 1000;
+      ctx.globalAlpha = Math.max(0, p.life / 0.6);
+      ctx.fillStyle = p.color; ctx.fillRect(p.x - 2, p.y - 2, 4, 4);
+      ctx.globalAlpha = 1;
+    }
+
+    // torch-light vignette around the player
+    const lx = (render.x + 0.5) * TILE, ly = (render.y + 0.5) * TILE;
+    const v = ctx.createRadialGradient(lx, ly, 90, lx, ly, 520);
+    v.addColorStop(0, "rgba(10,7,18,0)"); v.addColorStop(1, "rgba(10,7,18,0.55)");
+    ctx.fillStyle = v; ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+    if (render.hurtFlash > 0) {
+      ctx.fillStyle = `rgba(255,60,90,${render.hurtFlash * 0.35})`;
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      render.hurtFlash = Math.max(0, render.hurtFlash - dt / 400);
+    }
+  }
+
+  function loop(t) {
+    const dt = Math.min(50, t - (lastFrame || t));
+    lastFrame = t;
+    if (game && screen === "game") {
+      if (running) {
+        const before = game.hearts;
+        MQ.tick(game, dt);
+        if (game.hearts !== before || game.events.length) afterAction();
+        $("#hud-time").textContent = fmtTime(game.clock);
+      }
+      draw(t, dt);
+    }
+    requestAnimationFrame(loop);
+  }
+
+  // ------------------------------------------------------------------ prefs
+  function loadPref(k, d) { try { const v = localStorage.getItem(k); return v === null ? d : JSON.parse(v); } catch (_) { return d; } }
+  function savePref(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (_) {} }
+
+  // expose a tiny hook for automated tests/screenshots
+  window.MQ.debug = { get game() { return game; }, startGame, afterAction };
+
+  updateSoundButtons();
+  updateBest();
+  requestAnimationFrame(loop);
+})();
