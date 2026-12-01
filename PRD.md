@@ -61,7 +61,7 @@ A 21 × 14 tile maze split into five rooms. Each room is gated by the puzzle bef
 
 | # | Room | Puzzle / obstacle | How it's solved |
 |---|---|---|---|
-| 1 | Start Hall → Key Cellar | **Spike Run**: 5 spike tiles that rise and fall in a wave | Watch the timing. A red warning glow shows just before spikes rise. Getting hit costs 1 heart and sends you back to the last safe tile. |
+| 1 | Start Hall → Key Cellar | **Spike Run**: 5 spike tiles that rise and fall together | Watch the timing. A red warning glow shows just before spikes rise. Getting hit costs 1 heart and sends you back to the last safe tile. |
 | 2 | Key Cellar → Lever Room | **Locked door** | Pick up the gold key in the Key Cellar, then walk into the door. |
 | 3 | Lever Room → Crate Chamber | **Iron gate** | Pull the lever (walk into it, click it, or press E). The gate rises. |
 | 4 | Crate Chamber → Exit | **Force field** | Push the crate 3 tiles left and 2 tiles up onto the pressure plate. The force field drops. Crates can only be pushed, not pulled. |
@@ -100,7 +100,7 @@ A 21 × 14 tile maze split into five rooms. Each room is gated by the puzzle bef
 | Mechanic | Rule |
 |---|---|
 | **Collision** | Walls, closed doors, closed gates, active force fields, levers and blocked crates stop movement. Bumping gives a sound and a message. |
-| **Spike traps** | Each spike tile cycles every 1.8 s (up 0.8 s). The cycle is offset by column so a wave travels down the corridor. Damage happens on entering a raised spike or when spikes rise under you. You're invincible for 1.2 s afterwards. |
+| **Spike traps** | All 5 spike tiles cycle together every 2.6 s: down for 1.7 s, up for 0.9 s. A red glow warns 0.5 s before they rise. (Tuned after playtesting; the first version used a faster 1.8 s wave that players found too hard.) Damage happens on entering a raised spike or when spikes rise under you. You're invincible for 1.2 s afterwards. |
 | **Hearts** | Start with 3. 0 hearts = game over. A heart pickup restores 1 (up to 3). |
 | **Key & door** | A key is used up when it opens a door. Without a key the door says "Locked". |
 | **Lever & gate** | The lever toggles the gate open and closed. |
@@ -181,4 +181,5 @@ tests/            automated level + mechanics tests (node --test)
 ## 10. Bugs found during testing (and fixed)
 1. **Gem count mismatch**: How to Play and the HUD said 6 gems, but the level has 7. Text updated, and the HUD now reads the count from the level data.
 2. **Crate deadlock in the first map draft**: the crate started against the bottom wall, so it could never be pushed up onto the plate. It was caught while checking the draft map, and the crate and plate were moved. The solver test now guards against this kind of unwinnable layout.
-3. **Offline fonts**: with no internet the pixel font can't download from Google Fonts. The game falls back to system fonts and still works.
+3. **Spike run too fast (playtest feedback)**: the original spikes were up 45% of the time and moved in a wave toward the player. They were slowed to a 2.6 s cycle with a 1.7 s safe window, all tiles now move together, and the warning glow lasts twice as long.
+4. **Offline fonts**: with no internet the pixel font can't download from Google Fonts. The game falls back to system fonts and still works.

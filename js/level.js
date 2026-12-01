@@ -36,7 +36,7 @@
       ],
       hints: {
         start: "Find a way to the glowing portal in the top-left!",
-        spikes: "Spikes rise and fall in a wave – time your run.",
+        spikes: "Spikes rise and fall together – run when they drop!",
         key: "A gold key! It opens one locked door.",
         door: "The door creaks open.",
         locked: "Locked. You need a gold key.",

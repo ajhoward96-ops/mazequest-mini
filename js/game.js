@@ -3,9 +3,9 @@
 (function (root) {
   const MQ = (root.MQ = root.MQ || {});
 
-  const SPIKE_PERIOD = 1800; // ms for one up/down cycle
-  const SPIKE_UP = 800;      // ms the spikes are up each cycle
-  const SPIKE_WAVE = 300;    // ms offset per column → a wave travels along the corridor
+  const SPIKE_PERIOD = 2600; // ms for one up/down cycle
+  const SPIKE_UP = 900;      // ms the spikes are up each cycle (down for 1.7 s)
+  const SPIKE_WAVE = 0;      // ms offset per column (0 = all spikes move together)
   const INVULN_MS = 1200;
 
   const DIRS = { up: [0, -1], down: [0, 1], left: [-1, 0], right: [1, 0] };

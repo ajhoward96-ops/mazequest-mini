@@ -424,7 +424,7 @@
         else if (ch === "L") drawLever(x, y, game.leverOn);
         else if (ch === "^") {
           const up = MQ.spikeUp(game, x);
-          const warn = !up && MQ.spikeUp(game, x, game.clock + 250);
+          const warn = !up && MQ.spikeUp(game, x, game.clock + 500);
           drawSpikes(x, y, up, warn);
         }
         else if (ch === "P") drawPlate(x, y, game.plateDown);
