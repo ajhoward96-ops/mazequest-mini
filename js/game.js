@@ -3,9 +3,9 @@
 (function (root) {
   const MQ = (root.MQ = root.MQ || {});
 
+  // Defaults; each level can override with level.spikes = { period, up }.
   const SPIKE_PERIOD = 2600; // ms for one up/down cycle
   const SPIKE_UP = 900;      // ms the spikes are up each cycle (down for 1.7 s)
-  const SPIKE_WAVE = 0;      // ms offset per column (0 = all spikes move together)
   const INVULN_MS = 1200;
 
   const DIRS = { up: [0, -1], down: [0, 1], left: [-1, 0], right: [1, 0] };
@@ -33,6 +33,26 @@
     });
     if (!start) throw new Error("Level has no start (S)");
 
+    // Group spike tiles into runs (connected groups) for the objectives list.
+    const spikeRun = new Map();
+    let runs = 0;
+    grid.forEach((row, y) => row.forEach((ch, x) => {
+      if (ch !== "^" || spikeRun.has(key(x, y))) return;
+      const stack = [[x, y]];
+      spikeRun.set(key(x, y), runs);
+      while (stack.length) {
+        const [cx, cy] = stack.pop();
+        for (const [dx, dy] of Object.values(DIRS)) {
+          const nx = cx + dx, ny = cy + dy;
+          if (grid[ny] && grid[ny][nx] === "^" && !spikeRun.has(key(nx, ny))) {
+            spikeRun.set(key(nx, ny), runs); stack.push([nx, ny]);
+          }
+        }
+      }
+      runs++;
+    }));
+    const count = (ch) => grid.reduce((n, r) => n + r.filter((c) => c === ch).length, 0);
+
     const s = {
       level, grid, items, crates,
       w: grid[0].length, h: grid.length,
@@ -42,6 +62,13 @@
       totalGems, gems: 0, keys: 0,
       hearts: level.hearts || 3, maxHearts: level.hearts || 3,
       leverOn: false, plateDown: false,
+      spikePeriod: (level.spikes && level.spikes.period) || SPIKE_PERIOD,
+      spikeUpMs: (level.spikes && level.spikes.up) || SPIKE_UP,
+      spikeRun, spikeRuns: runs, spikesCrossedMask: 0, spikeEntry: null,
+      totalKeys: [...items.values()].filter((v) => v === "K").length, keysCollected: 0,
+      totalDoors: count("D"), doorsOpened: 0,
+      totalPlates: count("P"), platesPressed: 0,
+      hasLever: count("L") > 0,
       moves: 0, clock: 0, invulnUntil: -1,
       status: "playing", // playing | won | lost
       events: [],
@@ -56,7 +83,7 @@
 
   function spikeUp(s, x, clock = s.clock) {
     if (s.noSpikes) return false;
-    return (clock + x * SPIKE_WAVE) % SPIKE_PERIOD < SPIKE_UP;
+    return clock % s.spikePeriod < s.spikeUpMs;
   }
 
   function emit(s, type, extra = {}) {
@@ -64,10 +91,16 @@
   }
 
   function updatePlate(s) {
-    const pressed = s.crates.some((c) => tileAt(s, c.x, c.y) === "P");
-    if (pressed !== s.plateDown) {
-      s.plateDown = pressed;
-      emit(s, pressed ? "plateOn" : "plateOff");
+    const before = s.platesPressed;
+    s.platesPressed = s.crates.filter((c) => tileAt(s, c.x, c.y) === "P").length;
+    const allDown = s.totalPlates > 0 && s.platesPressed === s.totalPlates;
+    if (allDown !== s.plateDown) {
+      s.plateDown = allDown;
+      emit(s, allDown ? "plateOn" : "plateOff");
+    } else if (s.platesPressed > before) {
+      emit(s, "plateOne");
+    } else if (s.platesPressed < before) {
+      emit(s, "plateOff");
     }
   }
 
@@ -100,7 +133,7 @@
     if (t === "L") { toggleLever(s); return false; }
     if (t === "D") {
       if (s.keys > 0) {
-        s.keys--; s.grid[ny][nx] = "."; emit(s, "door");
+        s.keys--; s.doorsOpened++; s.grid[ny][nx] = "."; emit(s, "door");
       } else { emit(s, "locked"); return false; }
     }
     if (t === "G" && !s.leverOn) { emit(s, "gate"); return false; }
@@ -115,6 +148,7 @@
       updatePlate(s);
     }
 
+    const fromX = s.player.x, fromY = s.player.y;
     s.player.x = nx; s.player.y = ny; s.moves++;
     emit(s, "step");
 
@@ -122,16 +156,20 @@
     const item = s.items.get(k);
     if (item) {
       s.items.delete(k);
-      if (item === "K") { s.keys++; emit(s, "key"); }
+      if (item === "K") { s.keys++; s.keysCollected++; emit(s, "key"); }
       if (item === "*") { s.gems++; emit(s, "gem"); }
       if (item === "H") { s.hearts = Math.min(s.maxHearts, s.hearts + 1); emit(s, "heart"); }
     }
 
     const nt = tileAt(s, nx, ny);
+    const fromSpike = tileAt(s, fromX, fromY) === "^";
     if (nt === "^") {
-      if (s.moves === 1 || tileAt(s, nx - d[0], ny - d[1]) !== "^") emit(s, "spikes");
+      if (!fromSpike) { s.spikeEntry = { x: fromX, y: fromY }; emit(s, "spikes"); }
       checkSpikes(s);
     } else {
+      if (fromSpike && s.spikeEntry && !(s.spikeEntry.x === nx && s.spikeEntry.y === ny)) {
+        s.spikesCrossedMask |= 1 << s.spikeRun.get(key(fromX, fromY));
+      }
       s.lastSafe = { x: nx, y: ny };
     }
     if (nt === "E") win(s);
@@ -192,5 +230,6 @@
   Object.assign(MQ, {
     createGame, move, clickTile, interact, tick, drainEvents,
     spikeUp, tileAt, crateAt, DIRS, SPIKE_PERIOD, SPIKE_UP,
+    spikesCrossed: (s) => { let n = 0, m = s.spikesCrossedMask; while (m) { n += m & 1; m >>= 1; } return n; },
   });
 })(typeof window !== "undefined" ? window : globalThis);

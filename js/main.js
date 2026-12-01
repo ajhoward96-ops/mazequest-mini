@@ -1,9 +1,10 @@
 /* MazeQuest Mini – rendering, input and UI */
 (function () {
   const MQ = window.MQ;
-  const LEVEL = MQ.LEVELS[0];
-  const HINTS = LEVEL.hints;
+  const LEVELS = MQ.LEVELS;
+  const HINTS = LEVELS[0].hints;
   const TILE = 40;
+  let levelIndex = 0;
 
   const $ = (sel) => document.querySelector(sel);
   const canvas = $("#board");
@@ -25,21 +26,69 @@
     $("#screen-" + name).classList.add("active");
     document.querySelectorAll(".overlay").forEach((el) => el.classList.remove("active"));
     if (name === "menu") updateBest();
+    if (name === "levels") renderLevelGrid();
   }
   function overlay(name) {
     document.querySelectorAll(".overlay").forEach((el) => el.classList.remove("active"));
     if (name) $("#overlay-" + name).classList.add("active");
   }
 
-  function startGame() {
-    game = MQ.createGame(LEVEL);
+  // ------------------------------------------------------------------ progress (saved in the browser)
+  function progress() {
+    const p = loadPref("mq-progress", null) || { unlocked: 1, best: {} };
+    const old = loadPref("mq-best", null); // v1.0 save → level 1 best
+    if (old && !p.best[1]) p.best[1] = old;
+    return p;
+  }
+  function saveProgress(p) { savePref("mq-progress", p); }
+
+  function nextUnplayed() {
+    const p = progress();
+    for (let i = 0; i < p.unlocked; i++) if (!p.best[LEVELS[i].id]) return i;
+    return Math.min(p.unlocked, LEVELS.length) - 1;
+  }
+
+  function startGame(idx = levelIndex) {
+    levelIndex = Math.max(0, Math.min(LEVELS.length - 1, idx));
+    const level = LEVELS[levelIndex];
+    game = MQ.createGame(level);
     render.x = game.player.x; render.y = game.player.y;
     particles.length = 0;
-    document.querySelectorAll("#objectives li").forEach((li) => li.classList.remove("done"));
+    $("#hud-level-num").textContent = `Level ${level.id} of ${LEVELS.length}`;
+    $("#hud-level").textContent = level.name;
+    buildObjectives();
     show("game");
     running = true;
     updateHud();
-    toast(HINTS.start);
+    toast(level.intro, false, 3200);
+  }
+
+  function buildObjectives() {
+    const g = game, list = [];
+    if (g.spikeRuns) list.push(["spikes", g.spikeRuns > 1 ? "Cross the spike runs" : "Cross the spike run"]);
+    if (g.totalKeys) list.push(["key", g.totalKeys > 1 ? "Collect the gold keys" : "Find the gold key"]);
+    if (g.totalDoors) list.push(["door", g.totalDoors > 1 ? "Unlock the doors" : "Unlock the door"]);
+    if (g.hasLever) list.push(["lever", "Pull the lever"]);
+    if (g.totalPlates) list.push(["plate", g.totalPlates > 1 ? "Crates onto every plate" : "Push the crate onto the plate"]);
+    list.push(["exit", "Reach the exit portal"]);
+    $("#objectives").innerHTML = list
+      .map(([k, t]) => `<li data-obj="${k}"><span class="t">${t}</span> <span class="n"></span></li>`).join("");
+  }
+
+  function renderLevelGrid() {
+    const p = progress();
+    $("#level-grid").innerHTML = LEVELS.map((l, i) => {
+      const locked = i >= p.unlocked;
+      const b = p.best[l.id];
+      const stars = b ? "★".repeat(b.stars) + `<span class="off">${"★".repeat(3 - b.stars)}</span>` : `<span class="off">★★★</span>`;
+      const diff = "●".repeat(i + 1) + "○".repeat(LEVELS.length - i - 1);
+      return `<button class="level-card" data-level="${i}" ${locked ? "disabled" : ""}>
+        <span class="num">${locked ? "🔒" : l.id}</span>
+        <span class="nm">${l.name}</span>
+        <span class="st">${stars}</span>
+        <span class="df" title="Difficulty">${diff}</span>
+      </button>`;
+    }).join("");
   }
 
   function pause(on) {
@@ -56,11 +105,11 @@
 
   document.addEventListener("keydown", (e) => {
     if (screen !== "game") {
-      if (e.code === "Enter" && screen === "menu") startGame();
+      if (e.code === "Enter" && screen === "menu") startGame(nextUnplayed());
       return;
     }
     if (e.code === "Escape" || e.code === "KeyP") { pause(running); e.preventDefault(); return; }
-    if (e.code === "KeyR") { startGame(); return; }
+    if (e.code === "KeyR") { startGame(levelIndex); return; }
     if (!running) return;
     const dir = KEYMAP[e.code];
     if (dir) { e.preventDefault(); tryMove(dir); pressPad(dir); }
@@ -92,11 +141,15 @@
   });
 
   document.addEventListener("click", (e) => {
-    const btn = e.target.closest("[data-action],[data-dir]");
+    const btn = e.target.closest("[data-action],[data-dir],[data-level]");
     if (!btn) return;
+    if (btn.dataset.level) { startGame(+btn.dataset.level); return; }
     if (btn.dataset.dir) { if (running) tryMove(btn.dataset.dir); return; }
     const a = btn.dataset.action;
-    if (a === "play" || a === "restart") startGame();
+    if (a === "play") startGame(nextUnplayed());
+    else if (a === "restart") startGame(levelIndex);
+    else if (a === "next") startGame(levelIndex + 1);
+    else if (a === "levels") { running = false; show("levels"); }
     else if (a === "howto") show("howto");
     else if (a === "menu") { running = false; show("menu"); }
     else if (a === "pause") pause(true);
@@ -109,7 +162,7 @@
   const MESSAGES = {
     key: [HINTS.key], door: [HINTS.door], locked: [HINTS.locked, true],
     lever: [HINTS.lever], leverOff: [HINTS.leverOff, true], gate: [HINTS.gate, true],
-    field: [HINTS.field, true], plateOn: [HINTS.plateOn], plateOff: [HINTS.plateOff, true],
+    field: [HINTS.field, true], plateOn: [HINTS.plateOn], plateOff: [HINTS.plateOff, true], plateOne: [HINTS.plateOne],
     crateStuck: [HINTS.crateStuck, true], spikes: [HINTS.spikes],
     hurt: ["Ouch! −1 ❤️  Back to safety.", true], heart: ["+1 ❤️"], gem: null,
   };
@@ -141,17 +194,19 @@
     $("#hud-keys").textContent = game.keys;
     $("#hud-moves").textContent = game.moves;
     $("#hud-time").textContent = fmtTime(game.clock);
-    const doorOpen = !game.grid.some((r) => r.includes("D"));
-    const done = {
-      spikes: game.lastSafe.x >= 12 && game.lastSafe.y >= 7 || doorOpen,
-      key: game.keys > 0 || doorOpen,
-      door: doorOpen,
-      lever: game.leverOn,
-      plate: game.plateDown,
-      exit: game.status === "won",
+    const g = game;
+    const state = {
+      spikes: [MQ.spikesCrossed(g), g.spikeRuns],
+      key: [g.keysCollected, g.totalKeys],
+      door: [g.doorsOpened, g.totalDoors],
+      lever: [g.leverOn ? 1 : 0, 1],
+      plate: [g.platesPressed, g.totalPlates],
+      exit: [g.status === "won" ? 1 : 0, 1],
     };
-    for (const [k, v] of Object.entries(done)) {
-      $(`#objectives [data-obj="${k}"]`).classList.toggle("done", !!v);
+    for (const li of document.querySelectorAll("#objectives li")) {
+      const [have, need] = state[li.dataset.obj];
+      li.classList.toggle("done", have >= need);
+      li.querySelector(".n").textContent = need > 1 ? `(${Math.min(have, need)}/${need})` : "";
     }
   }
   function flashStat(sel) {
@@ -177,14 +232,33 @@
     $("#win-time").textContent = fmtTime(game.clock);
     $("#win-moves").textContent = game.moves;
     $("#win-hearts").textContent = game.hearts;
-    const best = loadPref("mq-best", null);
+    const p = progress();
+    const id = LEVELS[levelIndex].id;
+    const best = p.best[id];
     const run = { stars, time: game.clock, moves: game.moves };
-    if (!best || stars > best.stars || (stars === best.stars && game.clock < best.time)) savePref("mq-best", run);
+    let note = "";
+    if (!best || stars > best.stars || (stars === best.stars && game.clock < best.time)) {
+      p.best[id] = run;
+      if (best) note = "New best run!";
+    }
+    const isLast = levelIndex === LEVELS.length - 1;
+    if (!isLast && p.unlocked < levelIndex + 2) {
+      p.unlocked = levelIndex + 2;
+      note = `Level ${levelIndex + 2} unlocked: ${LEVELS[levelIndex + 1].name}`;
+    }
+    saveProgress(p);
+    $("#win-title").textContent = isLast ? "Vault Conquered! 👑" : `Level ${id} Complete! 🎉`;
+    if (isLast) note = "You escaped all 5 vaults. Go back for 3 stars on every level!";
+    $("#win-note").textContent = note;
+    $("#btn-next").style.display = isLast ? "none" : "";
     overlay("win");
   }
   function updateBest() {
-    const b = loadPref("mq-best", null);
-    $("#best-run").textContent = b ? `Best run: ${"★".repeat(b.stars)} · ${fmtTime(b.time)} · ${b.moves} moves` : "";
+    const p = progress();
+    const done = Object.keys(p.best).length;
+    const stars = Object.values(p.best).reduce((n, b) => n + b.stars, 0);
+    $("#best-run").textContent = done ? `Progress: ${done}/${LEVELS.length} levels · ${stars}/${LEVELS.length * 3} ★` : "";
+    $("#btn-play").textContent = done ? `▶ Continue (Level ${LEVELS[nextUnplayed()].id})` : "▶ Play";
   }
   function updateSoundButtons() {
     $("#btn-sound").textContent = soundOn ? "🔊" : "🔇";

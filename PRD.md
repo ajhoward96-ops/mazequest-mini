@@ -3,11 +3,11 @@
 | | |
 |---|---|
 | **Product** | MazeQuest Mini, a top-down puzzle adventure that runs in the browser |
-| **Release** | v1.0: first playable level ("The Sunken Vault") |
+| **Release** | v1.1: 5 levels with gently rising difficulty (v1.0 shipped level 1) |
 | **Owner** | AJ |
 | **Platform** | Web (desktop and mobile browsers). No install, no build step |
 | **Tech** | HTML5 Canvas, vanilla JavaScript, CSS |
-| **Status** | ✅ Shipped. Every v1.0 requirement below is built and tested |
+| **Status** | ✅ Shipped. Every requirement below is built and tested |
 
 ---
 
@@ -72,6 +72,20 @@ A 21 × 14 tile maze split into five rooms. Each room is gated by the puzzle bef
 - **Star rating** on the win screen: ★★★ = all gems, ★★ = at least half, ★ = finished.
 - **Best run** (stars, time, moves) saved in the browser and shown on the start menu.
 
+### Levels 2–5 (added in v1.1, based on playtest feedback)
+
+Each level adds **one new twist**, and the spike "safe window" (how long the spikes stay down) gets a bit shorter. That way the difficulty only goes up a little each time.
+
+| Level | Name | New twist | Puzzles | Spike safe window | Shortest solution |
+|---|---|---|---|---|---|
+| 1 | The Sunken Vault | Learn every mechanic | 1 spike run, 1 key, lever, 1 crate | 1.70 s | 54 moves |
+| 2 | Crystal Cellars | **Two keys, two locked doors** | 1 spike run, 2 keys, lever, 1 crate | 1.55 s | 72 moves |
+| 3 | Twin Plates | **Two plates**; one crate must be pushed around a corner | 1 spike run, 1 key, lever, 2 crates | 1.40 s | 69 moves |
+| 4 | Spike Gallery | **Two spike runs** | 2 spike runs, 2 keys, lever, 2 crates | 1.30 s | 72 moves |
+| 5 | Heart of the Vault | Everything combined; crates must go in the right order | 2 spike runs, 2 keys, lever, 2 crates | 1.15 s | 79 moves |
+
+**Progression:** finishing a level unlocks the next. The start menu has **Continue** and **Levels** buttons. Level select shows locks, the best stars for each level and a difficulty meter. Progress is saved in the browser.
+
 ---
 
 ## 4. Character design
@@ -100,23 +114,23 @@ A 21 × 14 tile maze split into five rooms. Each room is gated by the puzzle bef
 | Mechanic | Rule |
 |---|---|
 | **Collision** | Walls, closed doors, closed gates, active force fields, levers and blocked crates stop movement. Bumping gives a sound and a message. |
-| **Spike traps** | All 5 spike tiles cycle together every 2.6 s: down for 1.7 s, up for 0.9 s. A red glow warns 0.5 s before they rise. (Tuned after playtesting; the first version used a faster 1.8 s wave that players found too hard.) Damage happens on entering a raised spike or when spikes rise under you. You're invincible for 1.2 s afterwards. |
+| **Spike traps** | All spike tiles in a level rise and fall together. Level 1 cycles every 2.6 s (down 1.7 s, up 0.9 s); later levels shorten the safe window step by step (see the table above). A red glow warns 0.5 s before they rise. (Tuned after playtesting; the first version used a faster 1.8 s wave that players found too hard.) Damage happens on entering a raised spike or when spikes rise under you. You're invincible for 1.2 s afterwards. |
 | **Hearts** | Start with 3. 0 hearts = game over. A heart pickup restores 1 (up to 3). |
 | **Key & door** | A key is used up when it opens a door. Without a key the door says "Locked". |
 | **Lever & gate** | The lever toggles the gate open and closed. |
-| **Crate & plate** | Pushing into a crate moves it one tile if the space behind it is free. The plate only counts a crate, not the player. Pushing the crate off the plate turns the force field back on. |
+| **Crates & plates** | Pushing into a crate moves it one tile if the space behind it is free. A plate only counts a crate, not the player. The force field drops only when **every** plate has a crate; pushing one off turns it back on. |
 | **Clock** | The game time pauses while the pause menu is open, so spikes freeze too. |
 
 ---
 
 ## 6. UI & UX
 
-**Screens:** Start menu → How to play → Level interface, plus Pause, Win and Game-over overlays.
+**Screens:** Start menu → Level select / How to play → Level interface, plus Pause, Win (with **Next Level**) and Game-over overlays.
 
 **Level interface (HUD)**
 - Top bar: level name, hearts, gems (x/7), keys, timer, move counter, and Pause / Restart / Sound buttons.
 - Board: the canvas maze, with a torch-light vignette that follows the explorer.
-- Side panel: a live **objectives checklist** that ticks off each puzzle, and a **clickable D-pad**.
+- Side panel: a live **objectives checklist** built from each level's puzzles, with counters like "Unlock the doors (1/2)", and a **clickable D-pad**.
 - **Toast messages** explain each interaction ("Locked. You need a gold key.").
 - Particle bursts and flashing stats when you pick something up.
 
@@ -156,14 +170,15 @@ tests/            automated level + mechanics tests (node --test)
 | Requirement | Verified by |
 |---|---|
 | One maze level with a clear start and exit | `tests/level.test.mjs`: exactly one `S` and one `E`; the exit portal glows and pulses |
-| ≥ 3 puzzles/obstacles | 4 puzzles. A solver test **proves each is required**: removing the key, lever, crate, plate or spike corridor makes the level impossible |
-| Level is beatable | A breadth-first solver finds a 54-move solution, and an 86-move route that collects every gem |
+| ≥ 3 puzzles/obstacles | 4+ puzzles per level. For **every level**, a solver test **proves each one is required**: removing the keys, lever, crates, plates or spike runs makes that level impossible |
+| Every level is beatable | A breadth-first solver solves all 5 levels (54 / 72 / 69 / 72 / 79 moves), and every gem in every level is reachable |
+| Difficulty rises gently | A test checks that each level's spike window is shorter than the one before, and that later levels are longer than level 1 |
 | Collectibles encourage exploration | 7 gems (some in dead ends) + 1 heart; star rating depends on gems |
 | Controllable character, 4 directions | Keyboard, D-pad and click-to-move all tested |
 | Collision with walls/obstacles | "Walls block movement" test, plus door, gate and field tests |
 | Interactive objects respond to clicks/movement | Lever (click, walk into it or E), door (walk into it), crate (push), plate (crate), items (step on them) |
 | Basic clickable UI | Start menu, How to play, HUD buttons, D-pad, and Pause / Win / Game-over screens |
-| No errors in the browser | A headless Chrome test plays the full level to the win screen with no script errors |
+| No errors in the browser | A headless Chrome test plays **all 5 levels** in a row with Next Level, checking that every objective ticks off, with no script errors |
 
 ---
 
@@ -175,11 +190,13 @@ tests/            automated level + mechanics tests (node --test)
 | **M2: Puzzles** | Spikes, key/door, lever/gate, crate/plate/field | ✅ Done |
 | **M3: UI** | Start menu, HUD, objectives, D-pad, overlays, sound | ✅ Done |
 | **M4: Polish & QA** | Animations, particles, solver tests, browser test, mockups, PRD | ✅ Done (v1.0) |
-| **v1.1** | Undo last push, level select, 2 more levels | Planned |
+| **v1.1** | Levels 2–5, level select, Next Level, saved progress, per-level objectives, slower spikes | ✅ Done |
+| **v1.2** | Undo last push, hint button | Planned |
 | **v2.0** | Moving enemies, pressure-plate timers, teleporters, level editor, leaderboard | Future |
 
 ## 10. Bugs found during testing (and fixed)
 1. **Gem count mismatch**: How to Play and the HUD said 6 gems, but the level has 7. Text updated, and the HUD now reads the count from the level data.
 2. **Crate deadlock in the first map draft**: the crate started against the bottom wall, so it could never be pushed up onto the plate. It was caught while checking the draft map, and the crate and plate were moved. The solver test now guards against this kind of unwinnable layout.
 3. **Spike run too fast (playtest feedback)**: the original spikes were up 45% of the time and moved in a wave toward the player. They were slowed to a 2.6 s cycle with a 1.7 s safe window, all tiles now move together, and the warning glow lasts twice as long.
-4. **Offline fonts**: with no internet the pixel font can't download from Google Fonts. The game falls back to system fonts and still works.
+4. **Level select not centered**: the new level select screen sat to the left. It was added to the centered-screens CSS rule.
+5. **Offline fonts**: with no internet the pixel font can't download from Google Fonts. The game falls back to system fonts and still works.

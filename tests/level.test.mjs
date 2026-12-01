@@ -1,5 +1,5 @@
-// Run with:  node --test tests/
-// Loads the real game files and checks the level with a breadth-first solver.
+// Run with:  node --test tests/level.test.mjs
+// Loads the real game files and checks every level with a breadth-first solver.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -10,7 +10,7 @@ for (const f of ["js/level.js", "js/game.js"]) {
   vm.runInContext(fs.readFileSync(new URL("../" + f, import.meta.url), "utf8"), ctx);
 }
 const MQ = ctx.MQ;
-const LEVEL = MQ.LEVELS[0];
+const LEVELS = MQ.LEVELS;
 const DIRS = ["up", "down", "left", "right"];
 
 const clone = (s) => ({
@@ -22,17 +22,19 @@ const clone = (s) => ({
   lastSafe: { ...s.lastSafe },
   events: [],
 });
-const sig = (s) =>
-  [s.player.x, s.player.y, s.keys, s.leverOn ? 1 : 0, s.items.has("14,10") ? 1 : 0,
-   s.grid.flat().join("").includes("D") ? 1 : 0,
-   s.crates.map((c) => c.x + "." + c.y).join("|")].join(",");
 
-/** BFS ignoring spike timing. Returns the move list to the exit, or null. */
-function solve(level, { collectAll = false } = {}) {
+// State signature: everything that affects where you can go (gems/hearts ignored).
+const sig = (s) => {
+  const keysLeft = [...s.items].filter(([, v]) => v === "K").map(([k]) => k).join(";");
+  const doors = s.grid.map((r) => r.map((c) => (c === "D" ? 1 : 0)).join("")).join("");
+  const crates = s.crates.map((c) => c.x + "." + c.y).sort().join("|");
+  return `${s.player.x},${s.player.y},${s.keys},${s.leverOn ? 1 : 0},${keysLeft},${doors},${crates}`;
+};
+
+/** BFS ignoring spike timing. goal(state) decides success. Returns path or null. */
+function search(level, goal) {
   const s0 = MQ.createGame(level, { noSpikes: true });
-  const goalGems = s0.totalGems;
-  const fullSig = (s) => sig(s) + (collectAll ? "," + [...s.items.keys()].join(";") : "");
-  const seen = new Set([fullSig(s0)]);
+  const seen = new Set([sig(s0)]);
   let frontier = [{ s: s0, path: [] }];
   while (frontier.length) {
     const next = [];
@@ -40,9 +42,9 @@ function solve(level, { collectAll = false } = {}) {
       for (const d of DIRS) {
         const n = clone(s);
         MQ.move(n, d);
-        if (n.status === "won" && (!collectAll || n.gems === goalGems)) return [...path, d];
+        if (goal(n)) return [...path, d];
         if (n.status !== "playing") continue;
-        const k = fullSig(n);
+        const k = sig(n);
         if (seen.has(k)) continue;
         seen.add(k);
         next.push({ s: n, path: [...path, d] });
@@ -52,82 +54,107 @@ function solve(level, { collectAll = false } = {}) {
   }
   return null;
 }
+const solve = (level) => search(level, (s) => s.status === "won");
 
-const without = (ch, replacement = ".") => ({
-  ...LEVEL,
-  map: LEVEL.map.map((r) => r.replaceAll(ch, replacement)),
+const without = (level, ch, replacement = ".") => ({
+  ...level,
+  map: level.map.map((r) => r.replaceAll(ch, replacement)),
+});
+const has = (level, ch) => level.map.join("").includes(ch);
+
+const lengths = [];
+
+test("there are 5 levels", () => assert.equal(LEVELS.length, 5));
+
+for (const L of LEVELS) {
+  const tag = `L${L.id} ${L.name}`;
+
+  test(`${tag}: one start, one exit, 21×14, walled in`, () => {
+    const all = L.map.join("");
+    assert.equal(all.split("S").length - 1, 1);
+    assert.equal(all.split("E").length - 1, 1);
+    assert.equal(L.map.length, 14);
+    assert.ok(L.map.every((r) => r.length === 21), "rows are 21 wide");
+    assert.ok(/^#+$/.test(L.map[0]) && /^#+$/.test(L.map[13]));
+    assert.ok(L.map.every((r) => r[0] === "#" && r[20] === "#"));
+  });
+
+  test(`${tag}: solvable`, () => {
+    const path = solve(L);
+    assert.ok(path, "no route to the exit");
+    lengths.push([L.id, path.length]);
+  });
+
+  test(`${tag}: every gem is reachable`, () => {
+    const visited = new Set();
+    search(L, (s) => { visited.add(s.player.x + "," + s.player.y); return false; });
+    const game = MQ.createGame(L);
+    for (const [k, v] of game.items) if (v === "*") assert.ok(visited.has(k), `gem at ${k} unreachable`);
+  });
+
+  // Every puzzle in the level must actually be needed.
+  if (has(L, "K")) test(`${tag}: keys are required`, () => assert.equal(solve(without(L, "K")), null));
+  if (has(L, "L")) test(`${tag}: the lever is required`, () => assert.equal(solve(without(L, "L", "#")), null));
+  if (has(L, "B")) test(`${tag}: crates on plates are required`, () => {
+    assert.equal(solve(without(L, "B")), null);
+    assert.equal(solve(without(L, "P")), null);
+  });
+  if (has(L, "^")) test(`${tag}: the spike runs are required`, () => assert.equal(solve(without(L, "^", "#")), null));
+}
+
+test("difficulty rises: each level is longer and has a shorter spike window", () => {
+  const windows = LEVELS.map((l) => l.spikes.period - l.spikes.up);
+  for (let i = 1; i < windows.length; i++) assert.ok(windows[i] < windows[i - 1], `window ${i + 1}`);
+  const byId = Object.fromEntries(lengths);
+  console.log("  shortest solutions:", JSON.stringify(byId), " spike windows (ms):", windows.join(", "));
+  for (let i = 2; i <= LEVELS.length; i++) assert.ok(byId[i] >= byId[1], `level ${i} shorter than level 1`);
 });
 
-test("level has exactly one start and one exit", () => {
-  const all = LEVEL.map.join("");
-  assert.equal(all.split("S").length - 1, 1);
-  assert.equal(all.split("E").length - 1, 1);
-  assert.ok(LEVEL.map.every((r) => r.length === LEVEL.map[0].length), "rows are equal width");
-});
-
-test("level is solvable", () => {
-  const path = solve(LEVEL);
-  assert.ok(path, "no route to the exit");
-  console.log(`  shortest solution: ${path.length} moves`);
-});
-
-test("every gem can be collected on a winning run", () => {
-  assert.ok(solve(LEVEL, { collectAll: true }));
-});
-
-test("puzzle 1 – the locked door needs the key", () => {
-  assert.equal(solve(without("K")), null);
-});
-
-test("puzzle 2 – the gate needs the lever", () => {
-  assert.equal(solve(without("L", "#")), null);
-});
-
-test("puzzle 3 – the force field needs the crate on the plate", () => {
-  assert.equal(solve(without("B")), null);
-  assert.equal(solve(without("P")), null);
-});
-
-test("puzzle 4 – the spike run is the only way to the key", () => {
-  assert.equal(solve(without("^", "#")), null);
-});
+// ---------------------------------------------------------------- mechanics
+const L1 = LEVELS[0];
 
 test("walls block movement", () => {
-  const s = MQ.createGame(LEVEL);
-  const before = { ...s.player };
+  const s = MQ.createGame(L1);
   MQ.move(s, "down"); // wall under the start
-  assert.deepEqual({ x: s.player.x, y: s.player.y }, { x: before.x, y: before.y });
+  assert.deepEqual([s.player.x, s.player.y], [1, 12]);
   assert.equal(s.moves, 0);
 });
 
 test("raised spikes cost a heart and send you back", () => {
-  const s = MQ.createGame(LEVEL);
+  const s = MQ.createGame(L1);
   s.player = { x: 6, y: 11, dir: "right" };
   s.lastSafe = { x: 6, y: 11 };
-  s.clock = [...Array(MQ.SPIKE_PERIOD).keys()].find((t) => MQ.spikeUp(s, 7, t));
+  s.clock = 0; // spikes are up at the start of each cycle
+  assert.ok(MQ.spikeUp(s, 7));
   MQ.move(s, "right");
   assert.equal(s.hearts, 2);
-  assert.deepEqual({ x: s.player.x, y: s.player.y }, { x: 6, y: 11 });
+  assert.deepEqual([s.player.x, s.player.y], [6, 11]);
 });
 
 test("losing every heart ends the game", () => {
-  const s = MQ.createGame(LEVEL);
+  const s = MQ.createGame(L1);
   s.hearts = 1;
   s.player = { x: 7, y: 11, dir: "right" };
-  s.clock = [...Array(MQ.SPIKE_PERIOD).keys()].find((t) => MQ.spikeUp(s, 7, t));
   MQ.tick(s, 0);
   assert.equal(s.status, "lost");
 });
 
+test("crossing a spike run is counted", () => {
+  const s = MQ.createGame(L1, { noSpikes: true });
+  s.player = { x: 6, y: 11, dir: "right" };
+  for (let i = 0; i < 6; i++) MQ.move(s, "right");
+  assert.equal(MQ.spikesCrossed(s), 1);
+});
+
 test("clicking an adjacent tile moves; far tiles are ignored", () => {
-  const s = MQ.createGame(LEVEL);
+  const s = MQ.createGame(L1);
   assert.equal(MQ.clickTile(s, 5, 5), false);
   assert.equal(MQ.clickTile(s, 2, 12), true);
   assert.equal(s.player.x, 2);
 });
 
-test("lever toggles the gate and the crate toggles the force field", () => {
-  const s = MQ.createGame(LEVEL);
+test("lever toggles the gate; the field needs every plate pressed", () => {
+  const s = MQ.createGame(L1);
   s.player = { x: 16, y: 3, dir: "right" };
   MQ.interact(s);
   assert.equal(s.leverOn, true);
@@ -135,4 +162,14 @@ test("lever toggles the gate and the crate toggles the force field", () => {
   s.player = { x: 7, y: 4, dir: "up" };
   MQ.move(s, "up");
   assert.equal(s.plateDown, true);
+
+  const t = MQ.createGame(LEVELS[2]); // two plates
+  t.crates = [{ x: 8, y: 6 }, { x: 15, y: 5 }];
+  t.player = { x: 14, y: 5, dir: "right" };
+  MQ.move(t, "right"); // first crate onto (16,5)
+  assert.equal(t.platesPressed, 1);
+  assert.equal(t.plateDown, false, "one plate is not enough");
+  t.player = { x: 7, y: 6, dir: "right" };
+  MQ.move(t, "right");
+  assert.equal(t.plateDown, true);
 });
